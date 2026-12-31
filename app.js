@@ -442,13 +442,25 @@
       <div class="sheet-head"><h2>${dayName(d)} · ${slots(d)[s]}</h2><button class="close" data-act="close" aria-label="Schließen">✕</button></div>
       <p class="muted small" style="margin:-6px 0 12px">Tippe ein Gericht an. Es passen ${list.length} Rezepte zu deinen Angaben.</p>
       <button class="btn block ghost sm" style="margin-bottom:14px" data-act="recipe-new" data-d="${d}" data-s="${s}">+ Eigenes Rezept anlegen</button>
+      <input class="search" id="pick-search" type="search" placeholder="Gericht suchen, z. B. Hähnchen" autocomplete="off" aria-label="Gericht suchen" style="margin-bottom:14px">
       <div class="grid">
         ${list.map(({ r, cost, m }, i) => `<button class="pick ${r.id === cur ? 'current' : ''}" style="--i:${Math.min(i, 14)}" data-act="pick" data-d="${d}" data-s="${s}" data-rid="${r.id}">
           ${photo(r.id)}
           ${r.id === cur ? '<span class="badge tag">gewählt</span>' : ''}
           <span class="body" style="display:block"><span class="name" style="display:block">${state.prefs.favs.includes(r.id) ? '<span class="fav-mark">♥</span> ' : ''}${esc(r.name)}</span><span class="meta" style="display:block">${eur(cost)} · ${r.min} Min · ${m.kcal} kcal · ${m.protein} g Eiweiß</span></span>
         </button>`).join('')}
-      </div>`, 'Gericht wählen');
+      </div>
+      <p class="muted small" id="pick-none" hidden style="padding:14px 0">Kein Gericht gefunden.</p>`, 'Gericht wählen');
+    $('#pick-search').addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      let n = 0;
+      for (const el of $$('#sheet .pick')) {
+        const hit = !q || $('.name', el).textContent.toLowerCase().includes(q);
+        el.hidden = !hit;
+        if (hit) n++;
+      }
+      $('#pick-none').hidden = n > 0;
+    });
   }
 
   function sheetAdd() {

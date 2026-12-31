@@ -11,7 +11,8 @@
   // Eiweiß in g je 100 g/ml, bei Stückware je Stück (Näherungswerte).
   const PROTEIN = {
     zwiebeln: 1.2, kartoffeln: 2, moehren: 1, paprika: 1, tomaten: 1, gurke: 3, zucchini: 1.6, brokkoli: 3.3,
-    champignons: 2.7, lauch: 3, salat: 4, bananen: 1.1, aepfel: 0.3, zitronen: 0.5,
+    champignons: 2.7, lauch: 3, salat: 4, bananen: 1.1, aepfel: 0.3, zitronen: 0.5, blumenkohl: 15, spitzkohl: 14, suesskartoffeln: 1.6,
+    pute: 24, spaetzle: 6, couscous: 12,
     haehnchen: 23, hack: 18, bratwurst: 13, speck: 15, wiener: 13, schinken: 20,
     milch: 3.4, butter: 0.7, sahne: 2.4, schmand: 2.5, quark: 12, joghurt: 4, frischkaese: 6, streukaese: 25,
     gouda: 24, mozzarella: 18, feta: 17, parmesan: 33, eier: 7, gnocchi: 4, schupfnudeln: 5, pizzateig: 28,
@@ -25,6 +26,7 @@
     zwiebeln: [40, 9, 0.1], kartoffeln: [77, 17, 0.1], moehren: [41, 10, 0.2], paprika: [31, 6, 0.3], tomaten: [18, 3.9, 0.2],
     gurke: [60, 14, 0.4], zucchini: [17, 3, 0.3], brokkoli: [34, 7, 0.4], champignons: [22, 3, 0.3], lauch: [60, 14, 0.6],
     salat: [56, 12, 0.6], bananen: [89, 23, 0.3], aepfel: [52, 14, 0.2], zitronen: [17, 5, 0.2],
+    blumenkohl: [200, 40, 2.4], spitzkohl: [200, 40, 1.6], suesskartoffeln: [86, 20, 0.1], pute: [105, 0, 1.5], spaetzle: [165, 30, 2], couscous: [360, 72, 1.5],
     haehnchen: [110, 0, 2], hack: [250, 0, 20], bratwurst: [290, 1, 26], speck: [300, 1, 27], wiener: [280, 1, 25], schinken: [110, 1, 3],
     milch: [64, 4.8, 3.5], butter: [740, 0.6, 82], sahne: [300, 3, 30], schmand: [240, 3, 24], quark: [110, 3.5, 5], joghurt: [62, 4.5, 3.5],
     frischkaese: [250, 3, 24], streukaese: [350, 1, 27], gouda: [350, 0, 28], mozzarella: [250, 1.5, 19], feta: [230, 1, 18],
@@ -50,9 +52,9 @@
   }
 
   const ALLERGENS = {
-    gluten: { name: 'Gluten', ids: ['spaghetti', 'penne', 'mie', 'mehl', 'gnocchi', 'schupfnudeln', 'pizzateig', 'brot', 'wraps', 'haferflocken'], pantry: ['Sojasauce'] },
+    gluten: { name: 'Gluten', ids: ['spaghetti', 'penne', 'mie', 'mehl', 'gnocchi', 'schupfnudeln', 'pizzateig', 'brot', 'wraps', 'haferflocken', 'spaetzle', 'couscous'], pantry: ['Sojasauce'] },
     milch: { name: 'Milch / Laktose', ids: ['milch', 'butter', 'sahne', 'schmand', 'quark', 'joghurt', 'frischkaese', 'streukaese', 'gouda', 'mozzarella', 'feta', 'parmesan'], pantry: [] },
-    ei: { name: 'Ei', ids: ['eier', 'mie', 'schupfnudeln'], pantry: [] },
+    ei: { name: 'Ei', ids: ['eier', 'mie', 'schupfnudeln', 'spaetzle'], pantry: [] },
     soja: { name: 'Soja', ids: [], pantry: ['Sojasauce'] },
     senf: { name: 'Senf', ids: [], pantry: ['Senf'] },
   };
@@ -72,6 +74,11 @@
     nudelauflauf: ['herd', 'ofen'],
     'ofen-haehnchen': ['ofen|airfryer'],
     'ofen-haehnchen-gemuese': ['ofen|airfryer'],
+    'blumenkohl-ueberbacken': ['herd', 'ofen'],
+    'suesskartoffel-ofen': ['ofen|airfryer'],
+    flammkuchen: ['ofen'],
+    'gefuellte-paprika': ['herd', 'ofen'],
+    'quarkbrot-tomate': [],
     pizza: ['ofen'],
     moehrensuppe: ['herd', 'mixer'],
     'griechischer-salat': [],
@@ -121,12 +128,12 @@
 
   // Typische Haltbarkeit in Tagen ab Einkauf bei richtiger Lagerung. Ohne Eintrag: lange haltbar (trocken, Dose, Tiefkühl).
   const SHELF = {
-    hack: 1, haehnchen: 2, bratwurst: 3, champignons: 4, brokkoli: 4, brot: 4, salat: 5, schinken: 5,
+    hack: 1, haehnchen: 2, pute: 2, bratwurst: 3, blumenkohl: 6, spitzkohl: 10, spaetzle: 14, champignons: 4, brokkoli: 4, brot: 4, salat: 5, schinken: 5,
     tomaten: 6, gurke: 6, zucchini: 6, bananen: 6, paprika: 7, lauch: 7, quark: 8,
     milch: 10, sahne: 10, schmand: 10, joghurt: 10, frischkaese: 10, mozzarella: 10, wiener: 10, pizzateig: 10,
     speck: 14, gnocchi: 14, schupfnudeln: 14, wraps: 14, moehren: 14, zitronen: 14,
   };
-  const FREEZABLE = ['hack', 'haehnchen', 'bratwurst', 'brot'];
+  const FREEZABLE = ['hack', 'haehnchen', 'pute', 'bratwurst', 'brot'];
 
   /** Empfindlichste Zutat eines Rezepts: { days, pid }. */
   function recipeShelf(r) {
