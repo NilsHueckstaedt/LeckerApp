@@ -231,7 +231,9 @@
           <button class="swap" data-act="swap" aria-label="Anderes Gericht wählen">${SWAP}</button>
         </div>`;
       }).join('')}`).join('');
-    const html = `<div class="stack">${budgetCard()}</div>
+    const issues = C.varietyIssues(state.plan);
+    const issueNote = issues.length ? `<div class="note" style="margin-top:14px">Abwechslung: ${[...new Set(issues.map((x) => `${esc(x.name)} am ${dayName(x.day)}`))].join(', ')} kommt öfter vor als geplant. „Neu mischen“ verteilt die Woche wieder gleichmäßig.</div>` : '';
+    const html = `<div class="stack">${budgetCard()}</div>${issueNote}
       <p class="small muted" style="margin:14px 4px 0">Einkauf am ${DAYS[state.shopDay]} (oder am Abend davor). Gerichte mit empfindlichen Zutaten stehen am Anfang der Woche.</p>${days}
       <div style="margin-top:22px"><button class="btn block" data-act="goto" data-tab="list">Weiter zur Einkaufsliste</button></div>`;
     lastTotal = weekTotal();
@@ -585,6 +587,8 @@
 
   function openWizard(isEdit) {
     wiz = { step: 0, edit: !!isEdit, draft: JSON.parse(JSON.stringify({ persons: state.persons, plz: state.plz, budget: state.budget, perDay: state.perDay, shopDay: state.shopDay, prefs: state.prefs })) };
+    // Gerichte je Wochentag (0 = Montag), unabhängig vom Einkaufstag
+    wiz.draft.wd = DAYS.map((_, i) => state.days[(i - state.shopDay + 7) % 7]);
     const w = $('#wizard');
     const ids = RECIPES.map((r) => r.id);
     const half = Math.ceil(ids.length / 2);
@@ -606,6 +610,19 @@
   }
 
   const chip = (key, val, label, on) => `<button class="chip" data-key="${key}" data-val="${val}" aria-pressed="${on}">${label}</button>`;
+
+  const wdHint = (n) => ['kein Kochen', 'Abend', 'Mittag + Abend', 'Früh + Mittag + Abend'][n];
+
+  function drawWd() {
+    const d = wiz.draft;
+    for (const row of $$('.wd-row')) {
+      const n = d.wd[Number(row.dataset.wd)];
+      $('.wd-n', row).textContent = n;
+      $('.wd-hint', row).textContent = wdHint(n);
+      $('[data-wdstep="-1"]', row).disabled = n <= 0;
+      $('[data-wdstep="1"]', row).disabled = n >= 3;
+    }
+  }
 
   function wizardSteps() {
     const d = wiz.draft;
@@ -641,12 +658,19 @@
             <div class="slider-head"><label for="w-budget" class="small muted">Budget pro Woche</label><b class="num" id="w-o-budget">${d.budget} €</b></div>
             <input id="w-budget" type="range" min="20" max="250" step="5" value="${d.budget}">
           </div>
-          <div>
-            <div class="slider-head"><label for="w-perday" class="small muted">Gerichte pro Tag</label><b class="num" id="w-o-perday">${d.perDay}</b></div>
-            <input id="w-perday" type="range" min="1" max="3" step="1" value="${d.perDay}">
-            <p class="small muted" id="w-perday-hint">${C.SLOTS[d.perDay].join(' + ')}</p>
-          </div>
         </div>
+        <div class="label">Wie viele Gerichte an welchem Tag?</div>
+        <div class="chips" style="margin-bottom:10px">
+          <button class="chip" data-preset="1,1,1,1,1,1,1">Jeden Tag 1</button>
+          <button class="chip" data-preset="2,2,2,2,2,2,2">Jeden Tag 2</button>
+          <button class="chip" data-preset="1,1,1,1,1,2,2">Wochenende 2</button>
+          <button class="chip" data-preset="1,1,1,1,1,3,3">Wochenende 3</button>
+        </div>
+        <div class="card" style="padding:4px 16px" id="w-days">
+          ${DAYS.map((n, i) => `<div class="wd-row" data-wd="${i}"><b>${n}</b><span class="small muted wd-hint grow">${wdHint(d.wd[i])}</span>
+            <span class="stepper"><button data-wdstep="-1" aria-label="${n}: ein Gericht weniger" ${d.wd[i] <= 0 ? 'disabled' : ''}>−</button><span class="num wd-n">${d.wd[i]}</span><button data-wdstep="1" aria-label="${n}: ein Gericht mehr" ${d.wd[i] >= 3 ? 'disabled' : ''}>+</button></span></div>`).join('')}
+        </div>
+        <p class="small muted" style="margin-top:8px">0 heißt: an dem Tag wird nicht gekocht. Ändern kannst du das später auch direkt im Wochenplan.</p>
         <div class="label">An welchem Tag kaufst du ein?</div>
         <div class="chips">${DAYS.map((n, i) => `<button class="chip" data-key="shop" data-val="${i}" aria-pressed="${d.shopDay === i}">${n.slice(0, 2)}</button>`).join('')}</div>
         <p class="small muted" style="margin-top:10px">Kaufst du am Abend davor ein, wähle den Tag danach. Die Woche beginnt am Einkaufstag, und was schnell verdirbt, wird zuerst gekocht.</p>`,
@@ -694,7 +718,11 @@
       if (plz) d.plz = plz.value.replace(/\D/g, '').slice(0, 5);
       if ($('.device') && d.prefs.devices.length === 0) { toast('Wähle mindestens ein Gerät – oder es bleiben nur kalte Gerichte.'); }
       if (wiz.step < wizardSteps().length - 1) { wiz.step++; drawWizard(); return; }
-      Object.assign(state, d, { onboarded: true, tab: 'week', days: Array(7).fill(d.perDay) });
+      if (d.wd.every((n) => n === 0)) { toast('Wähle für mindestens einen Tag ein Gericht.'); return; }
+      const days = DAYS.map((_, i) => d.wd[(d.shopDay + i) % 7]);
+      delete d.wd;
+      d.perDay = Math.max(1, ...days);
+      Object.assign(state, d, { onboarded: true, tab: 'week', days });
       closeWizard();
       makePlan();
       return;
@@ -704,6 +732,13 @@
       if (plz) d.plz = plz.value.replace(/\D/g, '').slice(0, 5);
       if (wiz.step === 0) { if (wiz.edit) closeWizard(); return; }
       wiz.step--; drawWizard(true); return;
+    }
+    if (b.dataset.preset) { d.wd = b.dataset.preset.split(',').map(Number); drawWd(); return; }
+    if (b.dataset.wdstep) {
+      const i = Number(b.closest('.wd-row').dataset.wd);
+      d.wd[i] = Math.max(0, Math.min(3, d.wd[i] + Number(b.dataset.wdstep)));
+      drawWd();
+      return;
     }
     if (b.dataset.step) {
       d.persons = Math.max(1, Math.min(8, d.persons + Number(b.dataset.step)));
@@ -732,7 +767,6 @@
     if (!wiz) return;
     const t = e.target;
     if (t.id === 'w-budget') { wiz.draft.budget = Number(t.value); $('#w-o-budget').textContent = t.value + ' €'; fillRange(t); }
-    if (t.id === 'w-perday') { wiz.draft.perDay = Number(t.value); $('#w-o-perday').textContent = t.value; $('#w-perday-hint').textContent = C.SLOTS[t.value].join(' + '); fillRange(t); }
   });
 
   // ---------- Ereignisse ----------

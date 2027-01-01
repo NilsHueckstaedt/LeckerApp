@@ -157,8 +157,11 @@ test('Nährwerte sind plausibel und Low Carb wirkt', () => {
 
 test('Haltbarkeit: Empfindliches wird zuerst gekocht, späte Tage bekommen einen Hinweis', () => {
   const res = C.generatePlan({ budget: 999, perDay: 2, persons: 2, ctx, rng: seeded(21) });
-  const days = res.plan.flat().map((rid) => C.recipeShelf(C.recipeById[rid]).days);
-  for (let i = 1; i < days.length; i++) assert.ok(days[i - 1] <= days[i], days.join(','));
+  // Empfindliches (bis 2 Tage haltbar) liegt im Schnitt deutlich früher als Haltbares.
+  const pos = { early: [], late: [] };
+  res.plan.forEach((day, d) => day.forEach((rid) => pos[C.recipeShelf(C.recipeById[rid]).days <= 2 ? 'early' : 'late'].push(d)));
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  assert.ok(mean(pos.early) + 0.8 < mean(pos.late), JSON.stringify(pos));
   assert.strictEqual(C.shelfHint('bolognese', 0), null);
   assert.strictEqual(C.shelfHint('bolognese', 1), null);
   assert.deepStrictEqual(C.shelfHint('bolognese', 3), { pid: 'hack', days: 1, freeze: true });
@@ -211,4 +214,26 @@ test('Kleine Zutaten: jede ist einem Produkt zugeordnet und wird je Woche gezäh
   assert.strictEqual(p.find((x) => x.name === 'Salz').count, 2);
   assert.strictEqual(p.find((x) => x.name === 'Öl').count, 1);
   assert.ok(!p.some((x) => x.name.includes(',')));
+});
+
+test('Abwechslung: Hähnchen höchstens jeden zweiten Tag, Nudeln oder Reis höchstens einmal am Tag', () => {
+  assert.strictEqual(C.varietyIssues([['haehnchen-reis'], ['haehnchen-curry'], [], [], [], [], []]).filter((x) => x.rule === 'chicken').length, 1);
+  assert.strictEqual(C.varietyIssues([['bolognese', 'carbonara'], [], [], [], [], [], []]).filter((x) => x.rule === 'starch').length, 1);
+  assert.ok(C.varietyIssues([['bolognese', 'haehnchen-reis'], [], [], [], [], [], []]).some((x) => x.rule === 'starch'));
+  assert.ok(C.varietyIssues([['haehnchen-reis'], [], ['haehnchen-curry'], [], ['ofen-haehnchen'], [], []]).some((x) => x.rule === 'chicken'));
+  assert.strictEqual(C.varietyIssues([['haehnchen-reis'], ['bolognese'], ['haehnchen-curry'], [], [], [], []]).length, 0);
+  assert.strictEqual(C.varietyIssues([['bolognese'], ['chili-con-carne'], [], [], [], [], []]).filter((x) => x.rule === 'hack').length, 1);
+  assert.strictEqual(C.varietyIssues([['kartoffelsuppe'], [], ['linsensuppe'], [], ['tomatensuppe'], [], []]).filter((x) => x.rule === 'soup').length, 1);
+  assert.strictEqual(C.varietyIssues([['bratkartoffeln', 'kartoffelpuffer'], [], [], [], [], [], []]).filter((x) => x.rule === 'potato').length, 1);
+  const cases = [{}, { highProtein: true }, { meat: true, quick: true }, { lowCal: true }, { cheap: true }, { soul: true }, { veg: true }];
+  for (const prefs of cases) {
+    for (const perDay of [1, 2, 3, [2, 1, 2, 0, 2, 1, 3]]) {
+      for (const budget of [999, 45]) {
+        for (let seed = 1; seed <= 6; seed++) {
+          const res = C.generatePlan({ budget, perDay, persons: 2, prefs, ctx, rng: seeded(seed) });
+          assert.deepStrictEqual(C.varietyIssues(res.plan), [], JSON.stringify({ prefs, perDay, budget, seed, plan: res.plan }));
+        }
+      }
+    }
+  }
 });
