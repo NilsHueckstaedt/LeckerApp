@@ -217,12 +217,13 @@ test('Kleine Zutaten: jede ist einem Produkt zugeordnet und wird je Woche gezäh
 });
 
 test('Abwechslung: Hähnchen höchstens jeden zweiten Tag, Nudeln oder Reis höchstens einmal am Tag', () => {
-  assert.strictEqual(C.varietyIssues([['haehnchen-reis'], ['haehnchen-curry'], [], [], [], [], []]).length, 1);
-  assert.strictEqual(C.varietyIssues([['bolognese', 'carbonara'], [], [], [], [], [], []]).length, 1);
-  assert.strictEqual(C.varietyIssues([['bolognese', 'haehnchen-reis'], [], [], [], [], [], []]).length, 1);
+  assert.strictEqual(C.varietyIssues([['haehnchen-reis'], ['haehnchen-curry'], [], [], [], [], []]).filter((x) => x.rule === 'chicken').length, 1);
+  assert.strictEqual(C.varietyIssues([['bolognese', 'carbonara'], [], [], [], [], [], []]).filter((x) => x.rule === 'starch').length, 1);
+  assert.ok(C.varietyIssues([['bolognese', 'haehnchen-reis'], [], [], [], [], [], []]).some((x) => x.rule === 'starch'));
+  assert.ok(C.varietyIssues([['haehnchen-reis'], [], ['haehnchen-curry'], [], ['ofen-haehnchen'], [], []]).some((x) => x.rule === 'chicken'));
   assert.strictEqual(C.varietyIssues([['haehnchen-reis'], ['bolognese'], ['haehnchen-curry'], [], [], [], []]).length, 0);
-  assert.strictEqual(C.varietyIssues([['bolognese'], ['chili-con-carne'], [], [], [], [], []]).length, 1);
-  assert.strictEqual(C.varietyIssues([['kartoffelsuppe'], [], ['linsensuppe'], [], ['tomatensuppe'], [], []]).length, 1);
+  assert.strictEqual(C.varietyIssues([['bolognese'], ['chili-con-carne'], [], [], [], [], []]).filter((x) => x.rule === 'hack').length, 1);
+  assert.strictEqual(C.varietyIssues([['kartoffelsuppe'], [], ['linsensuppe'], [], ['tomatensuppe'], [], []]).filter((x) => x.rule === 'soup').length, 1);
   assert.strictEqual(C.varietyIssues([['bratkartoffeln', 'kartoffelpuffer'], [], [], [], [], [], []]).filter((x) => x.rule === 'potato').length, 1);
   const cases = [{}, { highProtein: true }, { meat: true, quick: true }, { lowCal: true }, { cheap: true }, { soul: true }, { veg: true }];
   for (const prefs of cases) {

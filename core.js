@@ -246,8 +246,10 @@
   const PASTA = ['penne', 'spaghetti', 'mie', 'spaetzle'];
   const has = (r, ids) => r.ing.some(([pid]) => ids.includes(pid));
   const VARIETY = [
-    { key: 'chicken', name: 'Hähnchen', gap: 2, perDay: 1, test: (r) => has(r, ['haehnchen']) },
-    { key: 'hack', name: 'Hackfleisch', gap: 2, perDay: 1, test: (r) => has(r, ['hack']) },
+    { key: 'chicken', name: 'Hähnchen', gap: 2, perDay: 1, week: 2, test: (r) => has(r, ['haehnchen']) },
+    { key: 'poultry', name: 'Geflügel', gap: 2, perDay: 1, week: 3, test: (r) => has(r, ['haehnchen', 'pute']) },
+    { key: 'hack', name: 'Hackfleisch', gap: 2, perDay: 1, week: 2, test: (r) => has(r, ['hack']) },
+    { key: 'meat', name: 'Fleisch', perDay: 1, test: (r) => !r.veg },
     { key: 'starch', name: 'Nudeln oder Reis', perDay: 1, test: (r) => has(r, PASTA.concat('reis')) },
     { key: 'potato', name: 'Kartoffeln', perDay: 1, test: (r) => has(r, ['kartoffeln', 'suesskartoffeln', 'gnocchi', 'schupfnudeln']) },
     { key: 'soup', name: 'Suppe oder Eintopf', perDay: 1, week: 2, test: (r) => /suppe|eintopf/i.test(r.name) },
