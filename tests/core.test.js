@@ -165,3 +165,50 @@ test('Haltbarkeit: Empfindliches wird zuerst gekocht, späte Tage bekommen einen
   assert.strictEqual(C.shelfHint('omelett', 6).freeze, false);
   assert.strictEqual(C.shelfHint('linsen-dal', 6), null);
 });
+
+test('Abneigungen und neue Allergien schließen Rezepte aus', () => {
+  const prefs = { dislikes: ['pilze', 'tomaten', 'hack'], allergies: ['huelsen'] };
+  const res = C.generatePlan({ budget: 999, perDay: 2, persons: 2, prefs, ctx, rng: seeded(2) });
+  for (const rid of res.plan.flat()) {
+    const ids = C.recipeById[rid].ing.map((x) => x[0]);
+    for (const bad of ['champignons', 'tomaten', 'dosentomaten', 'passata', 'hack', 'linsen', 'kidney', 'kichererbsen', 'erbsen']) assert.ok(!ids.includes(bad), rid + ' ' + bad);
+    assert.ok(!C.recipeById[rid].pantry.includes('Tomatenmark'), rid);
+  }
+  assert.ok(!C.recipeAllowed(C.recipeById.kartoffelsuppe, { allergies: ['sellerie'] }));
+  for (const key of Object.keys(C.DISLIKES)) for (const id of C.DISLIKES[key].ids) assert.ok(C.productById[id], id);
+  for (const tag of Object.keys(C.TAGS)) for (const id of C.TAGS[tag]) assert.ok(C.recipeById[id], id);
+});
+
+test('Neu mischen bringt andere Gerichte, auch mit Wünschen', () => {
+  for (const prefs of [{}, { highProtein: true }, { soul: true, cheap: true }]) {
+    const a = C.generatePlan({ budget: 999, perDay: 1, persons: 2, prefs, ctx, rng: seeded(5) });
+    const b = C.generatePlan({ budget: 999, perDay: 1, persons: 2, prefs, ctx, rng: seeded(6), avoid: a.plan.flat() });
+    const same = b.plan.flat().filter((id) => a.plan.flat().includes(id)).length;
+    assert.ok(same <= 2, JSON.stringify(prefs) + ' gleich: ' + same);
+  }
+});
+
+test('Neue Wünsche wirken', () => {
+  const avg = (prefs, f) => {
+    const res = C.generatePlan({ budget: 999, perDay: 1, persons: 2, prefs, ctx, rng: seeded(8) });
+    const v = res.plan.flat().map((rid) => f(C.recipeById[rid]));
+    return v.reduce((x, y) => x + y, 0) / v.length;
+  };
+  assert.ok(avg({ veggie: true }, C.recipeVeg) > avg({}, C.recipeVeg) + 40);
+  assert.ok(avg({ cheap: true }, (r) => C.recipeCost(r.id, {})) < avg({}, (r) => C.recipeCost(r.id, {})) - 0.2);
+  assert.ok(avg({ plant: true }, (r) => (r.veg ? 1 : 0)) > 0.9);
+  assert.ok(avg({ meat: true }, (r) => (r.veg ? 1 : 0)) < 0.1);
+});
+
+test('Kleine Zutaten: jede ist einem Produkt zugeordnet und wird je Woche gezählt', () => {
+  for (const r of C.RECIPES) {
+    for (const x of C.recipePantry(r)) {
+      assert.ok(x.pid && C.productById[x.pid], r.id + ': ' + x.name);
+      assert.ok(x.amount);
+    }
+  }
+  const p = C.planPantry([['bolognese', 'carbonara'], [], [], [], [], [], []]);
+  assert.strictEqual(p.find((x) => x.name === 'Salz').count, 2);
+  assert.strictEqual(p.find((x) => x.name === 'Öl').count, 1);
+  assert.ok(!p.some((x) => x.name.includes(',')));
+});

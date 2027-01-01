@@ -28,7 +28,7 @@
     perDay: 2,
     days: [2, 2, 2, 2, 2, 2, 2],
     shopDay: 5,
-    prefs: { veg: false, noPork: false, allergies: [], highProtein: false, quick: false, lowCarb: false, lowCal: false, favs: [], devices: ['herd', 'ofen'] },
+    prefs: { veg: false, noPork: false, allergies: [], highProtein: false, quick: false, lowCarb: false, lowCal: false, lowFat: false, cheap: false, veggie: false, plant: false, meat: false, family: false, soul: false, prep: false, dislikes: [], favs: [], devices: ['herd', 'ofen'] },
     plan: null,
     list: { adj: {}, off: {} },
     overrides: {},
@@ -128,7 +128,7 @@
     loader.hidden = false;
     // kurz warten, damit die Animation sichtbar startet, bevor gerechnet wird
     setTimeout(() => {
-      const res = C.generatePlan({ budget: state.budget, perDay: state.days, persons: state.persons, prefs: state.prefs, ctx: ctx(), maxStores: state.maxStores });
+      const res = C.generatePlan({ budget: state.budget, perDay: state.days, persons: state.persons, prefs: state.prefs, ctx: ctx(), maxStores: state.maxStores, avoid: (state.plan || []).flat() });
       state.plan = res.plan;
       state.list = { adj: {}, off: {} };
       state.bought = {};
@@ -151,6 +151,7 @@
       b.classList.toggle('on', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
+    $('#fab').hidden = !state.plan || state.tab !== 'week';
     if (!state.plan) { v.innerHTML = ''; return; }
     v.innerHTML = state.tab === 'week' ? viewWeek() : state.tab === 'list' ? viewList() : viewStores();
     v.classList.toggle('view-anim', !!animate);
@@ -182,7 +183,6 @@
           <div class="small muted">Wocheneinkauf für ${state.persons} ${state.persons === 1 ? 'Person' : 'Personen'}</div>
           <div class="total num" data-count="${total}" data-v="${lastTotal}">${eur(lastTotal)}</div>
         </div>
-        <button class="btn sm ghost" data-act="regen">${SWAP} Neu mischen</button>
       </div>
       <div class="bar"><i data-w="${pct}"></i></div>
       <div class="small"><span class="state">${over ? eur(diff) + ' über' : eur(diff) + ' unter'}</span> <span class="muted">deinem Budget von ${eur(state.budget)}</span></div>
@@ -243,8 +243,8 @@
     const total = weekTotal(its);
     const byCat = {};
     for (const it of its) (byCat[it.cat] = byCat[it.cat] || []).push(it);
-    const pantry = new Set();
-    for (const rid of state.plan.flat()) for (const p of (recipeById[rid] || { pantry: [] }).pantry) pantry.add(p);
+    const onList = new Set(its.filter((x) => x.packs > 0).map((x) => x.pid));
+    const pantry = C.planPantry(state.plan).filter((x) => x.pid && !onList.has(x.pid));
     let i = 0;
     const groups = Object.keys(CATS).filter((c) => byCat[c]).map((c) => `
       <h2 class="h2">${CATS[c]}</h2>
@@ -268,7 +268,14 @@
         <button class="btn sm ghost" data-act="add">+ Produkt</button>
       </section>
       ${groups || '<div class="empty"><span class="big">🧺</span>Die Liste ist leer.</div>'}
-      ${pantry.size ? `<h2 class="h2">Aus dem Vorrat</h2><div class="note">Das brauchen die Rezepte in kleinen Mengen und steht nicht auf der Liste: ${[...pantry].map(esc).join(', ')}. Fehlt etwas, füge es über „+ Produkt“ hinzu.</div>` : ''}
+      ${pantry.length ? `<h2 class="h2">Salz, Öl und Gewürze</h2>
+      <p class="small muted" style="margin:-2px 4px 8px">Braucht ihr für die Rezepte in kleinen Mengen und habt ihr wahrscheinlich da. Hake an, was fehlt – dann kommt es auf die Einkaufsliste.</p>
+      <div class="card" style="padding:4px 16px">
+        ${pantry.map((x) => `<div class="item" data-pid="${x.pid}">
+            <button class="check" data-act="pantry-add" role="checkbox" aria-checked="false" aria-label="${esc(x.name)} einkaufen">${CHECK}</button>
+            <div class="grow txt"><b>${esc(x.name)}</b><span class="small muted">für ${x.count} ${x.count === 1 ? 'Gericht' : 'Gerichte'} · ${esc(productById[x.pid].label)} ab ${eur(Math.min(...C.pricesFor(x.pid, ctx()).map((p) => p.price)))}</span></div>
+          </div>`).join('')}
+      </div>` : ''}
       <div style="margin-top:22px"><button class="btn block" data-act="goto" data-tab="stores">Günstigsten Einkauf berechnen</button></div>`;
   }
 
@@ -421,7 +428,7 @@
         <section class="card">
           <div class="small muted" style="margin-bottom:4px">Zutaten für ${state.persons} ${state.persons === 1 ? 'Portion' : 'Portionen'}</div>
           ${r.ing.map(([pid, q]) => `<div class="ing"><span>${esc(productById[pid].name)}</span><b class="num">${qty(q * f, productById[pid].unit)}</b></div>`).join('')}
-          ${r.pantry.length ? `<p class="small muted" style="margin-top:8px">Aus dem Vorrat: ${r.pantry.map(esc).join(', ')}</p>` : ''}
+          ${C.recipePantry(r).map((x) => `<div class="ing"><span>${esc(x.name)}</span><span class="muted num">${esc(x.amount)}</span></div>`).join('')}
         </section>
         ${r.steps.length ? `<section class="card"><ol class="steps">${r.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></section>` : ''}
         ${al.length ? `<p class="small muted">Enthält: ${al.join(', ')}. Angaben ohne Gewähr – bitte immer die Zutatenliste auf der Packung prüfen.</p>` : ''}
@@ -572,7 +579,7 @@
   }
 
   // ---------- Startabfrage ----------
-  const ALLERGY_ORDER = ['gluten', 'milch', 'ei', 'soja', 'senf'];
+  const ALLERGY_ORDER = ['gluten', 'milch', 'ei', 'soja', 'senf', 'sellerie', 'huelsen'];
   const DEVICE_INFO = { herd: ['🔥', 'Herd', 'Kochfeld mit Topf und Pfanne'], ofen: ['♨️', 'Backofen', 'für Aufläufe, Pizza, Ofengemüse'], airfryer: ['🌬️', 'Heißluftfritteuse', 'ersetzt bei manchen Gerichten den Ofen'], mixer: ['🥣', 'Pürierstab oder Mixer', 'für cremige Suppen'] };
   let wiz = null;
 
@@ -616,10 +623,14 @@
         <div class="label">Was soll nicht auf den Teller?</div>
         <div class="chips">${chip('flag', 'veg', 'Kein Fleisch', d.prefs.veg)}${chip('flag', 'noPork', 'Kein Schweinefleisch', d.prefs.noPork)}</div>
         <p class="small muted" style="margin-top:14px">Gerichte mit Fisch, Meeresfrüchten, Nüssen, Mandeln und Sesam gibt es in dieser App grundsätzlich nicht.</p>`,
+      () => `<h1 class="h1">Was magst du nicht?</h1>
+        <p class="lead">Tippe an, was nicht in deinen Gerichten vorkommen soll.</p>
+        <div class="chips">${Object.keys(C.DISLIKES).map((k) => chip('dislike', k, C.DISLIKES[k].name, d.prefs.dislikes.includes(k))).join('')}</div>
+        <p class="small muted" id="w-left" style="margin-top:14px"></p>`,
       () => `<h1 class="h1">Was ist dir wichtig?</h1>
         <p class="lead">Wünsche bevorzuge ich bei der Auswahl.</p>
-        <div class="chips">${chip('flag', 'highProtein', '💪 High Protein', d.prefs.highProtein)}${chip('flag', 'quick', '⏱️ Schnell fertig', d.prefs.quick)}${chip('flag', 'lowCarb', '🥦 Low Carb', d.prefs.lowCarb)}${chip('flag', 'lowCal', '🪶 Kalorienarm', d.prefs.lowCal)}</div>
-        <p class="small muted" style="margin-top:14px">Je Portion beim Hauptgericht: High Protein ab etwa ${C.HIGH_PROTEIN.m} g Eiweiß, Low Carb bis ${C.LOW_CARB.m} g Kohlenhydrate, kalorienarm bis ${C.LOW_CAL.m} kcal, schnell bis 20 Minuten. Gerichte mit ♥ kommen außerdem öfter dran.</p>`,
+        <div class="chips">${chip('flag', 'highProtein', '💪 High Protein', d.prefs.highProtein)}${chip('flag', 'quick', '⏱️ Schnell fertig', d.prefs.quick)}${chip('flag', 'cheap', '💶 Besonders günstig', d.prefs.cheap)}${chip('flag', 'veggie', '🥕 Viel Gemüse', d.prefs.veggie)}${chip('flag', 'lowCarb', '🥦 Low Carb', d.prefs.lowCarb)}${chip('flag', 'lowCal', '🪶 Kalorienarm', d.prefs.lowCal)}${chip('flag', 'lowFat', '🍋 Fettarm', d.prefs.lowFat)}${chip('flag', 'plant', '🌱 Pflanzenbetont', d.prefs.plant)}${chip('flag', 'meat', '🥩 Fleischliebhaber', d.prefs.meat)}${chip('flag', 'family', '👨‍👩‍👧 Familienlieblinge', d.prefs.family)}${chip('flag', 'soul', '🍲 Soulfood', d.prefs.soul)}${chip('flag', 'prep', '🍱 Gut zum Vorkochen', d.prefs.prep)}</div>
+        <p class="small muted" style="margin-top:14px">Je Portion beim Hauptgericht: High Protein ab etwa ${C.HIGH_PROTEIN.m} g Eiweiß, Low Carb bis ${C.LOW_CARB.m} g Kohlenhydrate, kalorienarm bis ${C.LOW_CAL.m} kcal, fettarm bis ${C.LOW_FAT.m} g Fett, viel Gemüse ab ${C.VEG_GRAMS} g, günstig bis ${eur(C.CHEAP.m)}, schnell bis 20 Minuten. Je mehr du auswählst, desto weniger streng wird jeder einzelne Wunsch. Gerichte mit ♥ kommen außerdem öfter dran.</p>`,
       () => `<h1 class="h1">Welche Küchengeräte hast du?</h1>
         <p class="lead">Ich plane nur Gerichte, die du damit auch kochen kannst.</p>
         ${Object.keys(DEVICE_INFO).map((k) => `<button class="device" data-key="device" data-val="${k}" aria-pressed="${d.prefs.devices.includes(k)}"><span class="emo" aria-hidden="true">${DEVICE_INFO[k][0]}</span><span><b>${DEVICE_INFO[k][1]}</b><br><span class="small muted">${DEVICE_INFO[k][2]}</span></span><span class="check">${CHECK}</span></button>`).join('')}`,
@@ -654,6 +665,16 @@
     $('#wiz-next').textContent = wiz.step === steps.length - 1 ? (wiz.edit ? 'Wochenplan neu erstellen' : 'Wochenplan erstellen') : 'Weiter';
     $('.wiz-body').scrollTop = 0;
     for (const r of $$('input[type=range]', el)) fillRange(r);
+    showLeft();
+  }
+
+  // Zeigt in der Startabfrage, wie viele Gerichte mit den bisherigen Ausschlüssen noch übrig sind.
+  function showLeft() {
+    const el = $('#w-left');
+    if (!el || !wiz) return;
+    const n = RECIPES.filter((r) => r.type === 'm' && C.recipeAllowed(r, wiz.draft.prefs)).length;
+    el.textContent = n < 7 ? `Achtung: Damit bleiben nur ${n} Hauptgerichte übrig – die Woche wiederholt sich dann.` : `Es bleiben ${n} Hauptgerichte zur Auswahl.`;
+    el.style.color = n < 7 ? 'var(--danger)' : '';
   }
 
   function closeWizard() {
@@ -671,7 +692,7 @@
     if (b.id === 'wiz-next') {
       const plz = $('#w-plz');
       if (plz) d.plz = plz.value.replace(/\D/g, '').slice(0, 5);
-      if (wiz.step === 3 && d.prefs.devices.length === 0) { toast('Wähle mindestens ein Gerät – oder es bleiben nur kalte Gerichte.'); }
+      if ($('.device') && d.prefs.devices.length === 0) { toast('Wähle mindestens ein Gerät – oder es bleiben nur kalte Gerichte.'); }
       if (wiz.step < wizardSteps().length - 1) { wiz.step++; drawWizard(); return; }
       Object.assign(state, d, { onboarded: true, tab: 'week', days: Array(7).fill(d.perDay) });
       closeWizard();
@@ -699,12 +720,13 @@
     }
     if (key === 'flag') on = d.prefs[val] = !d.prefs[val];
     else {
-      const arr = key === 'allergy' ? d.prefs.allergies : d.prefs.devices;
+      const arr = key === 'allergy' ? d.prefs.allergies : key === 'dislike' ? d.prefs.dislikes : d.prefs.devices;
       const i = arr.indexOf(val);
       if (i >= 0) arr.splice(i, 1); else arr.push(val);
       on = i < 0;
     }
     b.setAttribute('aria-pressed', on);
+    showLeft();
   });
   $('#wizard').addEventListener('input', (e) => {
     if (!wiz) return;
@@ -821,6 +843,12 @@
         save(); render(); break;
       }
       case 'add': sheetAdd(); break;
+      case 'pantry-add':
+        state.list.adj[pid] = 1;
+        delete state.list.off[pid];
+        save(); render();
+        toast(productById[pid].name + ' steht auf der Einkaufsliste.');
+        break;
       case 'fav': {
         const favs = state.prefs.favs;
         const i = favs.indexOf(b.dataset.rid);
@@ -863,6 +891,7 @@
     }
   }
   $('#view').addEventListener('click', onAction);
+  $('#fab').addEventListener('click', onAction);
   $('#sheet').addEventListener('click', onAction);
   $('#sheet').addEventListener('submit', (e) => {
     e.preventDefault();
