@@ -240,6 +240,95 @@
     return plan;
   }
 
+  // ---------- Abwechslung ----------
+  // Regeln für Hauptgerichte. perDay: höchstens so oft am selben Tag; gap: 2 = höchstens an jedem zweiten Tag;
+  // week: höchstens so oft in der Woche.
+  const PASTA = ['penne', 'spaghetti', 'mie', 'spaetzle'];
+  const has = (r, ids) => r.ing.some(([pid]) => ids.includes(pid));
+  const VARIETY = [
+    { key: 'chicken', name: 'Hähnchen', gap: 2, perDay: 1, test: (r) => has(r, ['haehnchen']) },
+    { key: 'hack', name: 'Hackfleisch', gap: 2, perDay: 1, test: (r) => has(r, ['hack']) },
+    { key: 'starch', name: 'Nudeln oder Reis', perDay: 1, test: (r) => has(r, PASTA.concat('reis')) },
+    { key: 'potato', name: 'Kartoffeln', perDay: 1, test: (r) => has(r, ['kartoffeln', 'suesskartoffeln', 'gnocchi', 'schupfnudeln']) },
+    { key: 'soup', name: 'Suppe oder Eintopf', perDay: 1, week: 2, test: (r) => /suppe|eintopf/i.test(r.name) },
+    { key: 'wurst', name: 'Wurst, Speck oder Schinken', perDay: 1, week: 3, test: (r) => has(r, ['wiener', 'bratwurst', 'speck', 'schinken']) },
+    { key: 'curry', name: 'Curry', perDay: 1, week: 2, test: (r) => r.pantry.includes('Currypulver') },
+    { key: 'eggs', name: 'Eiergericht', perDay: 1, week: 3, test: (r) => r.ing.some(([pid, q]) => pid === 'eier' && q >= 3) },
+  ];
+  const kindCache = {};
+  const kinds = (rid) => {
+    const r = recipeById[rid];
+    if (!r || r.type !== 'm') return [];
+    if (!kindCache[rid] || kindCache[rid].r !== r) kindCache[rid] = { r, k: VARIETY.filter((v) => v.test(r)).map((v) => v.key) };
+    return kindCache[rid].k;
+  };
+
+  /** Verstöße gegen die Abwechslungsregeln: [{ day, rule, name }]. */
+  function varietyIssues(plan) {
+    const out = [];
+    const perDay = (plan || []).map((day) => day.map(kinds));
+    for (const v of VARIETY) {
+      const counts = perDay.map((day) => day.filter((k) => k.includes(v.key)).length);
+      let total = 0;
+      counts.forEach((n, d) => {
+        for (let i = v.perDay || 9; i < n; i++) out.push({ day: d, rule: v.key, name: v.name });
+        if (v.gap && n && d > 0 && counts[d - 1]) out.push({ day: d, rule: v.key, name: v.name });
+        for (let i = 0; i < n; i++) if (v.week && ++total > v.week) out.push({ day: d, rule: v.key, name: v.name });
+      });
+    }
+    return out;
+  }
+
+  /** Verteilt die Gerichte so auf die Tage, dass die Regeln passen und Empfindliches früh drankommt. */
+  function arrange(plan, rng) {
+    orderByShelf(plan);
+    const places = [];
+    plan.forEach((day, d) => day.forEach((rid, s) => { if (recipeById[rid]) places.push([d, s]); }));
+    const slots = places.filter(([d, s]) => recipeById[plan[d][s]].type === 'm');
+    const mains = slots.map(([d, s]) => plan[d][s]);
+    const late = () => places.reduce((sum, [d, s]) => sum + Math.max(0, d + 1 - recipeShelf(recipeById[plan[d][s]]).days), 0);
+    const score = () => varietyIssues(plan).length * 1000 + late();
+
+    let best = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      // Aufbau: Platz für Platz das haltbarkeitsmäßig nächste Gericht, das keine Regel verletzt.
+      const rest = attempt === 0 ? mains.slice() : shuffle(mains.slice(), rng);
+      slots.forEach(([d, s]) => (plan[d][s] = null));
+      slots.forEach(([d, s]) => {
+        let k = 0;
+        for (let i = 0; i < rest.length; i++) {
+          plan[d][s] = rest[i];
+          if (!varietyIssues(plan).length) { k = i; break; }
+        }
+        plan[d][s] = rest.splice(k, 1)[0];
+      });
+      // Nachbessern: Tausch zweier Hauptgerichte, solange es besser wird.
+      let cur = score();
+      for (let guard = 0; guard < 60 && cur > 0; guard++) {
+        let sw = null;
+        for (let i = 0; i < slots.length; i++) {
+          for (let j = i + 1; j < slots.length; j++) {
+            const [p, q] = [slots[i], slots[j]];
+            const [x, y] = [plan[p[0]][p[1]], plan[q[0]][q[1]]];
+            if (x === y) continue;
+            plan[p[0]][p[1]] = y; plan[q[0]][q[1]] = x;
+            const sc = score();
+            if (sc < cur && (!sw || sc < sw.sc)) sw = { p, q, sc };
+            plan[p[0]][p[1]] = x; plan[q[0]][q[1]] = y;
+          }
+        }
+        if (!sw) break;
+        const { p, q } = sw;
+        [plan[p[0]][p[1]], plan[q[0]][q[1]]] = [plan[q[0]][q[1]], plan[p[0]][p[1]]];
+        cur = sw.sc;
+      }
+      if (!best || cur < best.cur) best = { cur, ids: slots.map(([d, s]) => plan[d][s]) };
+      if (cur < 1000) break;
+    }
+    slots.forEach(([d, s], i) => (plan[d][s] = best.ids[i]));
+    return plan;
+  }
+
   const WISH_KEYS = ['highProtein', 'quick', 'lowCarb', 'lowCal', 'lowFat', 'cheap', 'veggie', 'plant', 'meat', 'family', 'soul', 'prep'];
   const HIGH_PROTEIN = { m: 30, f: 20 };
   const LOW_CARB = { m: 45, f: 30 };
@@ -463,13 +552,33 @@
     const mainCount = dayTypes.flat().filter((t) => t === 'm').length;
     const mainPick = fresh(wishes ? shuffle(pools.m.slice(0, Math.max(mainCount + 6, 12)), rng) : pools.m);
     const breakfastPick = fresh(wishes ? pools.f.slice(0, 5) : pools.f).slice(0, 3);
+    // Obergrenzen für die Woche, damit sich die Abwechslungsregeln überhaupt einhalten lassen.
+    const mainDays = dayTypes.map((t) => t.includes('m')).filter(Boolean).length;
+    const caps = {};
+    const used = {};
+    for (const v of VARIETY) {
+      caps[v.key] = Math.min(v.week || 99, v.gap ? Math.max(1, Math.floor(mainDays / v.gap)) : mainDays * (v.perDay || 9));
+      used[v.key] = 0;
+    }
+    const allFresh = fresh(pools.m);
+    const fits = (rid) => kinds(rid).every((k) => used[k] < caps[k]);
+    const take = (rid) => { for (const k of kinds(rid)) used[k]++; return rid; };
     let mi = 0;
     let fi = 0;
     const plan = [];
     for (let d = 0; d < 7; d++) {
       plan.push(dayTypes[d].map((t) => {
         if (t === 'f') return breakfastPick.length ? breakfastPick[fi++ % breakfastPick.length] : null;
-        return mainPick.length ? mainPick[mi++ % mainPick.length] : null;
+        if (!mainPick.length) return null;
+        // Erst Gerichte, die noch nicht im Plan sind und in die Obergrenzen passen; sonst aus allen erlaubten.
+        // Reihenfolge: passende neue Gerichte, dann auch solche aus dem alten Plan, zuletzt Wiederholungen.
+        for (const [list, old, repeat] of [[mainPick, false, false], [allFresh, false, false], [mainPick, true, false], [allFresh, true, true]]) {
+          for (let n = 0; n < list.length; n++) {
+            const rid = list[(mi + n) % list.length];
+            if (fits(rid) && (old || !avoid.includes(rid)) && (repeat || !plan.flat().includes(rid))) { if (list === mainPick) mi += n + 1; return take(rid); }
+          }
+        }
+        return take(mainPick[mi++ % mainPick.length]);
       }));
     }
 
@@ -486,6 +595,10 @@
             if (cand === cur) continue;
             // Hauptgerichte höchstens zweimal pro Woche, Frühstück beliebig oft.
             if (types[s] === 'm' && countOf(cand) >= 2) continue;
+            if (types[s] === 'm') {
+              const kc = kinds(cur);
+              if (kinds(cand).some((k) => !kc.includes(k) && used[k] >= caps[k])) continue;
+            }
             plan[d][s] = cand;
             const c = planCost(plan, persons, opts.ctx, opts.maxStores);
             if (c < cost - 0.005 && (!bestSwap || c < bestSwap.c)) bestSwap = { d, s, cand, c };
@@ -494,10 +607,13 @@
         }
       }
       if (!bestSwap) break;
+      for (const [rid, sign] of [[plan[bestSwap.d][bestSwap.s], -1], [bestSwap.cand, 1]]) {
+        for (const k of kinds(rid)) used[k] += sign;
+      }
       plan[bestSwap.d][bestSwap.s] = bestSwap.cand;
       cost = bestSwap.c;
     }
-    orderByShelf(plan);
+    arrange(plan, rng);
     return { plan, cost, withinBudget: cost <= opts.budget + 1e-9, short };
   }
 
@@ -566,7 +682,7 @@
     ALLERGENS, DISLIKES, TAGS, WISH_KEYS, LOW_FAT, CHEAP, VEG_GRAMS, recipeVeg, DEVICES, SLOTS, HIGH_PROTEIN, LOW_CARB, LOW_CAL, recipeMacros, recipeShelf, shelfHint, orderByShelf,
     recipeNeeds, recipeProtein, recipeAllergens, recipeAllowed, wishScore, pool,
     pricesFor, planNeeds, buildList, assign, compareStores, planCost, recipeCost,
-    slotTypes, generatePlan, round2, setCustomRecipes, PANTRY, recipePantry, planPantry,
+    slotTypes, generatePlan, round2, setCustomRecipes, PANTRY, recipePantry, planPantry, varietyIssues, VARIETY,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = CORE;
   else root.LECKER_CORE = CORE;
