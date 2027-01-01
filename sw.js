@@ -1,5 +1,5 @@
 /* LeckerApp – Service Worker: Netz zuerst (immer der neueste Stand), sonst Zwischenspeicher (offline). */
-const CACHE = 'lecker-v1';
+const CACHE = 'lecker-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {

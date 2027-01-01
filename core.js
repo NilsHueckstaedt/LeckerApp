@@ -57,7 +57,70 @@
     ei: { name: 'Ei', ids: ['eier', 'mie', 'schupfnudeln', 'spaetzle'], pantry: [] },
     soja: { name: 'Soja', ids: [], pantry: ['Sojasauce'] },
     senf: { name: 'Senf', ids: [], pantry: ['Senf'] },
+    sellerie: { name: 'Sellerie', ids: [], pantry: ['Brühe'] },
+    huelsen: { name: 'Hülsenfrüchte', ids: ['linsen', 'kichererbsen', 'kidney', 'erbsen'], pantry: [] },
   };
+
+  // Zutaten, die man einfach nicht mag: Rezepte damit werden nicht vorgeschlagen.
+  const DISLIKES = {
+    pilze: { name: 'Pilze', ids: ['champignons'], pantry: [] },
+    zwiebeln: { name: 'Zwiebeln', ids: ['zwiebeln'], pantry: [] },
+    knoblauch: { name: 'Knoblauch', ids: ['knoblauch'], pantry: ['Knoblauch'] },
+    paprika: { name: 'Paprika', ids: ['paprika'], pantry: [] },
+    tomaten: { name: 'Tomaten', ids: ['tomaten', 'dosentomaten', 'passata'], pantry: ['Tomatenmark'] },
+    zucchini: { name: 'Zucchini', ids: ['zucchini'], pantry: [] },
+    brokkoli: { name: 'Brokkoli', ids: ['brokkoli'], pantry: [] },
+    blumenkohl: { name: 'Blumenkohl', ids: ['blumenkohl'], pantry: [] },
+    kohl: { name: 'Kohl', ids: ['spitzkohl'], pantry: [] },
+    spinat: { name: 'Spinat', ids: ['spinat'], pantry: [] },
+    lauch: { name: 'Lauch', ids: ['lauch'], pantry: [] },
+    mais: { name: 'Mais', ids: ['mais'], pantry: [] },
+    bohnen: { name: 'Bohnen', ids: ['kidney'], pantry: [] },
+    kichererbsen: { name: 'Kichererbsen', ids: ['kichererbsen'], pantry: [] },
+    linsen: { name: 'Linsen', ids: ['linsen'], pantry: [] },
+    erbsen: { name: 'Erbsen', ids: ['erbsen'], pantry: [] },
+    suesskartoffeln: { name: 'Süßkartoffeln', ids: ['suesskartoffeln'], pantry: [] },
+    kokos: { name: 'Kokosmilch', ids: ['kokosmilch'], pantry: [] },
+    curry: { name: 'Curry', ids: [], pantry: ['Currypulver'] },
+    hirtenkaese: { name: 'Hirtenkäse', ids: ['feta'], pantry: [] },
+    quark: { name: 'Quark', ids: ['quark'], pantry: [] },
+    eier: { name: 'Eiergerichte', ids: ['eier'], pantry: [] },
+    hack: { name: 'Hackfleisch', ids: ['hack'], pantry: [] },
+    haehnchen: { name: 'Hähnchen', ids: ['haehnchen'], pantry: [] },
+    pute: { name: 'Pute', ids: ['pute'], pantry: [] },
+    wurst: { name: 'Würstchen', ids: ['wiener', 'bratwurst'], pantry: [] },
+    speck: { name: 'Speck', ids: ['speck'], pantry: [] },
+    schinken: { name: 'Kochschinken', ids: ['schinken'], pantry: [] },
+    bananen: { name: 'Bananen', ids: ['bananen'], pantry: [] },
+    haferflocken: { name: 'Haferflocken', ids: ['haferflocken'], pantry: [] },
+  };
+
+  // Zuordnung für Wünsche, die sich nicht aus den Zutaten berechnen lassen.
+  const TAGS = {
+    family: ['bolognese', 'penne-mozzarella', 'pfannkuchen', 'nudelauflauf', 'pizza', 'kartoffelpuffer', 'kaesespaetzle', 'schinkennudeln',
+      'frikadellen', 'bratwurst-stampf', 'gnocchi-auflauf', 'haehnchen-wraps', 'quesadillas', 'tomatensuppe', 'putenschnitzel',
+      'haehnchen-nudelsuppe', 'haehnchen-reis', 'bananen-pfannkuchen', 'kokos-milchreis', 'haferbrei', 'ruehrei-brot'],
+    soul: ['kaesespaetzle', 'bratkartoffeln', 'frikadellen', 'bratwurst-stampf', 'kartoffelsuppe', 'linsensuppe', 'kraut-hack-pfanne',
+      'krautnudeln', 'kaese-lauch-suppe', 'flammkuchen', 'bauernfruehstueck', 'carbonara', 'nudelauflauf', 'chili-con-carne',
+      'gefuellte-paprika', 'putengeschnetzeltes', 'bolognese', 'kartoffel-brokkoli-auflauf', 'champignon-rahm', 'strammer-max'],
+    prep: ['chili-con-carne', 'chili-sin-carne', 'linsen-dal', 'haehnchen-curry', 'kichererbsen-curry', 'blumenkohl-curry', 'kartoffelsuppe',
+      'moehrensuppe', 'linsensuppe', 'tomatensuppe', 'kaese-lauch-suppe', 'suesskartoffel-eintopf', 'bolognese', 'reisfleisch',
+      'gefuellte-paprika', 'haehnchen-nudelsuppe', 'kraut-hack-pfanne', 'overnight-oats'],
+  };
+  const LOW_FAT = { m: 22, f: 14 };
+  const CHEAP = { m: 1.5, f: 0.7 };
+  const VEG_GRAMS = 200; // Gemüse je Portion ab dem ein Gericht als gemüsereich gilt
+
+  /** Gemüse in Gramm je Portion (Stückware grob mit 300 g gerechnet, Kartoffeln zählen nicht). */
+  function recipeVeg(r) {
+    let g = 0;
+    for (const [pid, q] of r.ing) {
+      const p = productById[pid];
+      const isVeg = (p.cat === 'gem' && !['kartoffeln', 'bananen', 'aepfel', 'zitronen', 'suesskartoffeln'].includes(pid)) || ['spinat', 'erbsen', 'tkgemuese'].includes(pid);
+      if (isVeg) g += p.unit === 'Stk' ? q * 300 : q;
+    }
+    return Math.round(g / 2);
+  }
   const PORK = ['speck', 'schinken', 'wiener', 'bratwurst', 'hack'];
 
   // Geräte: was ein Rezept zwingend braucht. Ohne Eintrag genügt ein Herd.
@@ -117,6 +180,10 @@
     if (p.noPork && r.ing.some(([pid]) => PORK.includes(pid))) return false;
     const al = p.allergies || [];
     if (al.length && recipeAllergens(r).some((a) => al.includes(a))) return false;
+    for (const key of p.dislikes || []) {
+      const d = DISLIKES[key];
+      if (d && (r.ing.some(([pid]) => d.ids.includes(pid)) || r.pantry.some((s) => d.pantry.includes(s)))) return false;
+    }
     const dev = p.devices || Object.keys(DEVICES);
     for (const need of recipeNeeds(r)) {
       if (!need.split('|').some((d) => dev.includes(d))) return false;
@@ -173,6 +240,7 @@
     return plan;
   }
 
+  const WISH_KEYS = ['highProtein', 'quick', 'lowCarb', 'lowCal', 'lowFat', 'cheap', 'veggie', 'plant', 'meat', 'family', 'soul', 'prep'];
   const HIGH_PROTEIN = { m: 30, f: 20 };
   const LOW_CARB = { m: 45, f: 30 };
   const LOW_CAL = { m: 550, f: 400 };
@@ -188,6 +256,18 @@
       if (p.lowCarb) s += m.carbs <= LOW_CARB[r.type] ? 1 : m.carbs <= LOW_CARB[r.type] * 1.4 ? 0.4 : 0;
       if (p.lowCal) s += m.kcal <= LOW_CAL[r.type] ? 1 : m.kcal <= LOW_CAL[r.type] * 1.2 ? 0.4 : 0;
     }
+    if (p.lowFat) {
+      const fat = recipeMacros(r).fat;
+      s += fat <= LOW_FAT[r.type] ? 1 : fat <= LOW_FAT[r.type] * 1.4 ? 0.4 : 0;
+    }
+    if (p.cheap) {
+      const c = recipeCost(r.id, {});
+      s += c <= CHEAP[r.type] ? 1 : c <= CHEAP[r.type] * 1.3 ? 0.4 : 0;
+    }
+    if (p.veggie) s += Math.min(recipeVeg(r) / VEG_GRAMS, 1.2);
+    if (p.plant) s += r.veg ? 1 : 0;
+    if (p.meat) s += r.veg ? 0 : 1;
+    for (const tag of ['family', 'soul', 'prep']) if (p[tag] && TAGS[tag].includes(r.id)) s += 1;
     if ((p.favs || []).includes(r.id)) s += 0.6;
     return s;
   }
@@ -375,10 +455,14 @@
 
     // Hauptgerichte möglichst ohne Wiederholung; Frühstück wechselt zwischen wenigen Sorten.
     // Bei Wünschen kommen nur die passendsten Rezepte in die Auswahl.
-    const wishes = prefs.highProtein || prefs.quick || prefs.lowCarb || prefs.lowCal;
+    // Damit „Neu mischen“ wirklich Neues bringt: etwas mehr als nötig in die Auswahl, daraus zufällig ziehen,
+    // und Gerichte aus dem bisherigen Plan (opts.avoid) erst nehmen, wenn nichts anderes mehr da ist.
+    const wishes = WISH_KEYS.some((k) => prefs[k]);
+    const avoid = opts.avoid || [];
+    const fresh = (ids) => ids.filter((id) => !avoid.includes(id)).concat(ids.filter((id) => avoid.includes(id)));
     const mainCount = dayTypes.flat().filter((t) => t === 'm').length;
-    const mainPick = wishes ? pools.m.slice(0, Math.max(mainCount, 7)) : pools.m;
-    const breakfastPick = pools.f.slice(0, 3);
+    const mainPick = fresh(wishes ? shuffle(pools.m.slice(0, Math.max(mainCount + 6, 12)), rng) : pools.m);
+    const breakfastPick = fresh(wishes ? pools.f.slice(0, 5) : pools.f).slice(0, 3);
     let mi = 0;
     let fi = 0;
     const plan = [];
@@ -417,6 +501,44 @@
     return { plan, cost, withinBudget: cost <= opts.budget + 1e-9, short };
   }
 
+  // ---------- Kleine Zutaten (Vorrat) ----------
+
+  // Name im Rezept -> [Produkt-ID, übliche Menge für 2 Portionen]
+  const PANTRY = {
+    'Öl': ['oel', '2 EL'], 'Olivenöl': ['olivenoel', '2 EL'], 'Salz': ['salz', 'nach Geschmack'], 'Pfeffer': ['pfeffer', 'nach Geschmack'],
+    'Brühe': ['bruehe', 'siehe Zubereitung'], 'Tomatenmark': ['tomatenmark', '1 EL'], 'Sojasauce': ['sojasauce', '2 EL'],
+    'Zucker': ['zucker', '1 Prise'], 'Currypulver': ['currypulver', '2 TL'], 'Paprikapulver': ['paprikapulver', '1 TL'],
+    'Kräuter': ['kraeuter', '1 TL'], 'Knoblauch': ['knoblauch', '1 Zehe'], 'Senf': ['senf', '1 TL'], 'Essig': ['essig', '1 EL'],
+    'Zimt': ['zimt', '1 Prise'], 'Honig': ['honig', '1 EL'],
+  };
+
+  /** Kleine Zutaten eines Rezepts einzeln: [{ name, pid, amount }]. */
+  function recipePantry(r) {
+    const out = [];
+    for (const raw of r.pantry) {
+      const names = raw === 'Salz, Pfeffer' ? ['Salz', 'Pfeffer'] : raw === 'Honig oder Zucker' ? ['Honig'] : [raw];
+      for (const name of names) {
+        const p = PANTRY[name] || [null, 'nach Geschmack'];
+        out.push({ name, pid: p[0], amount: raw === 'Honig oder Zucker' ? '1 EL (oder Zucker)' : p[1] });
+      }
+    }
+    return out;
+  }
+
+  /** Kleine Zutaten der ganzen Woche: [{ name, pid, count }] – count: in wie vielen Gerichten. */
+  function planPantry(plan) {
+    const map = {};
+    for (const rid of (plan || []).flat()) {
+      const r = recipeById[rid];
+      if (!r) continue;
+      for (const x of recipePantry(r)) {
+        map[x.name] = map[x.name] || { name: x.name, pid: x.pid, count: 0 };
+        map[x.name].count++;
+      }
+    }
+    return Object.values(map).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'de'));
+  }
+
   // ---------- Eigene Rezepte ----------
 
   /** Ersetzt die eigenen Rezepte des Nutzers (Mengen wie überall für 2 Portionen). */
@@ -441,10 +563,10 @@
 
   const CORE = {
     STORES, PRODUCTS, RECIPES, productById, recipeById,
-    ALLERGENS, DEVICES, SLOTS, HIGH_PROTEIN, LOW_CARB, LOW_CAL, recipeMacros, recipeShelf, shelfHint, orderByShelf,
+    ALLERGENS, DISLIKES, TAGS, WISH_KEYS, LOW_FAT, CHEAP, VEG_GRAMS, recipeVeg, DEVICES, SLOTS, HIGH_PROTEIN, LOW_CARB, LOW_CAL, recipeMacros, recipeShelf, shelfHint, orderByShelf,
     recipeNeeds, recipeProtein, recipeAllergens, recipeAllowed, wishScore, pool,
     pricesFor, planNeeds, buildList, assign, compareStores, planCost, recipeCost,
-    slotTypes, generatePlan, round2, setCustomRecipes,
+    slotTypes, generatePlan, round2, setCustomRecipes, PANTRY, recipePantry, planPantry,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = CORE;
   else root.LECKER_CORE = CORE;
