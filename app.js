@@ -235,7 +235,12 @@
     const issueNote = issues.length ? `<div class="note" style="margin-top:14px">Abwechslung: ${[...new Set(issues.map((x) => `${esc(x.name)} am ${dayName(x.day)}`))].join(', ')} kommt öfter vor als geplant. „Neu mischen“ verteilt die Woche wieder gleichmäßig.</div>` : '';
     const html = `<div class="stack">${budgetCard()}</div>${issueNote}
       <p class="small muted" style="margin:14px 4px 0">Einkauf am ${DAYS[state.shopDay]} (oder am Abend davor). Gerichte mit empfindlichen Zutaten stehen am Anfang der Woche.</p>${days}
-      <div style="margin-top:22px"><button class="btn block" data-act="goto" data-tab="list">Weiter zur Einkaufsliste</button></div>`;
+      <div style="margin-top:22px"><button class="btn block" data-act="goto" data-tab="list">Weiter zur Einkaufsliste</button></div>
+      <h2 class="h2">Gemeinsam planen</h2>
+      <div class="card" style="padding:16px">
+        <p class="small muted" style="margin:0 0 12px">Schick deinen Plan samt Einkaufsliste an jemanden, der die App auch hat. Das ist eine Kopie vom jetzigen Stand: Spätere Änderungen musst du erneut teilen.</p>
+        <div style="display:flex;gap:10px"><button class="btn sm grow" data-act="plan-share">Plan teilen</button><button class="btn sm ghost grow" data-act="plan-import">Plan übernehmen</button></div>
+      </div>`;
     lastTotal = weekTotal();
     return html;
   }
@@ -369,6 +374,80 @@
     if (navigator.share) navigator.share({ title: 'Einkaufsliste', text }).catch(() => {});
     else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Liste kopiert – jetzt einfügen und verschicken.'), () => toast('Kopieren hat nicht geklappt.'));
     else toast('Teilen wird von diesem Browser nicht unterstützt.');
+  }
+
+  // ---------- Plan teilen ----------
+  // Der ganze Plan steckt im Code selbst (kein Server): Wochenplan, Liste, Abgehaktes, Einstellungen.
+  const b64 = {
+    enc: (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+    dec: (code) => new TextDecoder().decode(Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))),
+  };
+
+  function planCode() {
+    const data = {
+      v: 1, persons: state.persons, budget: state.budget, perDay: state.perDay, days: state.days, shopDay: state.shopDay, maxStores: state.maxStores,
+      prefs: state.prefs, plan: state.plan, list: state.list, bought: state.bought, overrides: state.overrides,
+      custom: state.custom.map((r) => Object.assign({}, r, { img: undefined })),
+    };
+    return b64.enc(JSON.stringify(data));
+  }
+
+  /** Liest einen Code oder Link; gibt die geprüften Daten zurück oder null. */
+  function readPlanCode(text) {
+    try {
+      const m = String(text || '').match(/#plan=([A-Za-z0-9_-]{40,})/) || String(text || '').match(/^\s*([A-Za-z0-9_-]{40,})\s*$/);
+      if (!m) return null;
+      const d = JSON.parse(b64.dec(m[1]));
+      if (d.v !== 1 || !Array.isArray(d.plan) || d.plan.length !== 7 || !Array.isArray(d.days) || d.days.length !== 7) return null;
+      if (!d.plan.every((day) => Array.isArray(day) && day.every((id) => typeof id === 'string'))) return null;
+      return d;
+    } catch (e) { return null; }
+  }
+
+  function applyPlan(d) {
+    const base = defaults();
+    const mine = { favs: state.prefs.favs };
+    state.custom = (Array.isArray(d.custom) ? d.custom : []).map((r) => {
+      const own = state.custom.find((x) => x.id === r.id);
+      return own && own.img ? Object.assign({}, r, { img: own.img }) : r;
+    });
+    C.setCustomRecipes(state.custom);
+    const num = (v, lo, hi, def) => (Number.isFinite(v) && v >= lo && v <= hi ? v : def);
+    Object.assign(state, {
+      onboarded: true, tab: 'week',
+      persons: num(d.persons, 1, 8, base.persons), budget: num(d.budget, 20, 250, base.budget), perDay: num(d.perDay, 1, 3, base.perDay),
+      shopDay: num(d.shopDay, 0, 6, base.shopDay), maxStores: num(d.maxStores, 1, 3, base.maxStores),
+      days: d.days.map((n) => num(n, 0, 3, 1)),
+      prefs: Object.assign(base.prefs, d.prefs || {}, { favs: [...new Set([...(mine.favs || []), ...((d.prefs || {}).favs || [])])] }),
+      plan: d.plan.map((day) => day.filter((id) => recipeById[id])),
+      list: { adj: Object.assign({}, (d.list || {}).adj), off: Object.assign({}, (d.list || {}).off) },
+      bought: Object.assign({}, d.bought), overrides: Object.assign({}, d.overrides),
+    });
+    state.days = state.plan.map((day) => day.length);
+    save();
+    if (wiz) closeWizard();
+    closeSheet();
+    render(true);
+    toast('Plan übernommen.');
+  }
+
+  function sharePlan() {
+    const url = location.origin + location.pathname + '#plan=' + planCode();
+    const text = 'Unser Wochenplan in der LeckerApp. Link antippen – oder alles kopieren und in der App unter „Plan übernehmen“ einfügen:';
+    if (navigator.share) navigator.share({ title: 'Wochenplan', text, url }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Link kopiert – jetzt einfügen und verschicken.'), () => toast('Kopieren hat nicht geklappt.'));
+    else toast('Teilen wird von diesem Browser nicht unterstützt.');
+  }
+
+  function sheetImport(prefill) {
+    const d = prefill ? readPlanCode(prefill) : null;
+    const count = d ? d.plan.flat().length : 0;
+    openSheet(`<div class="sheet-head"><h2 class="h2" style="margin:0">Plan übernehmen</h2><button class="close" data-act="close" aria-label="Schließen">×</button></div>
+      ${d ? `<p class="lead">Du hast einen Wochenplan mit ${count} Gerichten für ${d.persons} Personen bekommen.</p>`
+        : '<p class="lead">Füge hier den Link oder Code ein, den du bekommen hast.</p>'}
+      <textarea id="imp-code" rows="4" placeholder="Link oder Code einfügen" aria-label="Link oder Code" style="width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);${d ? 'display:none' : ''}">${d ? esc(prefill) : ''}</textarea>
+      ${state.plan ? '<p class="small muted" style="margin:10px 0">Dein bisheriger Plan, deine Liste und deine Einstellungen werden ersetzt. Deine Favoriten bleiben.</p>' : ''}
+      <button class="btn block" style="margin-top:12px" data-act="import-apply">Plan übernehmen</button>`, 'Plan übernehmen');
   }
 
   // ---------- Sheets ----------
@@ -629,6 +708,7 @@
     return [
       () => `<h1 class="h1">${wiz.edit ? 'Deine Angaben' : 'Willkommen bei LeckerApp'}</h1>
         <p class="lead">${wiz.edit ? 'Passe an, was sich geändert hat.' : 'Ein paar kurze Fragen, dann steht dein Wochenplan – samt Einkaufsliste und dem günstigsten Laden.'}</p>
+${wiz.edit ? '' : '<button class="btn sm ghost" data-import="1" style="margin-bottom:6px">Ich habe einen Plan bekommen</button>'}
         <div class="label">Für wie viele Personen kochst du?</div>
         <div class="stepper big"><button data-step="-1" aria-label="Weniger Personen">−</button><span class="num" id="w-persons">${d.persons}</span><button data-step="1" aria-label="Mehr Personen">+</button></div>
         <div class="label"><label for="w-plz">Deine Postleitzahl</label></div>
@@ -733,6 +813,7 @@
       if (wiz.step === 0) { if (wiz.edit) closeWizard(); return; }
       wiz.step--; drawWizard(true); return;
     }
+    if (b.dataset.import) { sheetImport(); return; }
     if (b.dataset.preset) { d.wd = b.dataset.preset.split(',').map(Number); drawWd(); return; }
     if (b.dataset.wdstep) {
       const i = Number(b.closest('.wd-row').dataset.wd);
@@ -893,6 +974,14 @@
         break;
       }
       case 'share': shareList(); break;
+      case 'plan-share': sharePlan(); break;
+      case 'plan-import': sheetImport(); break;
+      case 'import-apply': {
+        const data = readPlanCode($('#imp-code').value);
+        if (!data) { toast('Das ist kein gültiger Plan-Link. Bitte den ganzen Link einfügen.'); break; }
+        applyPlan(data);
+        break;
+      }
       case 'recipe-new': sheetRecipeForm(Number(b.dataset.d), Number(b.dataset.s)); break;
       case 'recipe-delete': dropRecipe(b.dataset.rid); break;
       case 'ing-add': $('#rf-ings').insertAdjacentHTML('beforeend', ingRow()); break;
@@ -944,6 +1033,12 @@
   function start() {
     if (!state.onboarded || !state.plan) openWizard(false);
     else render(true);
+    // Geteilter Plan im Link: nachfragen, dann übernehmen.
+    if (location.hash.startsWith('#plan=')) {
+      const link = location.href;
+      history.replaceState(null, '', location.pathname);
+      if (readPlanCode(link)) sheetImport(link); else toast('Der Plan-Link ist unvollständig.');
+    }
   }
   // Aktuelle Angebote (falls die Datei bereitsteht) unterbieten die Richtpreise.
   fetch('offers.json', { cache: 'no-cache' })
