@@ -49,6 +49,7 @@
 
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* privater Modus */ }
+    syncChanged();
   }
   const today = () => {
     const d = new Date();
@@ -237,10 +238,7 @@
       <p class="small muted" style="margin:14px 4px 0">Einkauf am ${DAYS[state.shopDay]} (oder am Abend davor). Gerichte mit empfindlichen Zutaten stehen am Anfang der Woche.</p>${days}
       <div style="margin-top:22px"><button class="btn block" data-act="goto" data-tab="list">Weiter zur Einkaufsliste</button></div>
       <h2 class="h2">Gemeinsam planen</h2>
-      <div class="card" style="padding:16px">
-        <p class="small muted" style="margin:0 0 12px">Schick deinen Plan samt Einkaufsliste an jemanden, der die App auch hat. Das ist eine Kopie vom jetzigen Stand: Spätere Änderungen musst du erneut teilen.</p>
-        <div style="display:flex;gap:10px"><button class="btn sm grow" data-act="plan-share">Plan teilen</button><button class="btn sm ghost grow" data-act="plan-import">Plan übernehmen</button></div>
-      </div>`;
+      ${shareCard()}`;
     lastTotal = weekTotal();
     return html;
   }
@@ -404,9 +402,10 @@
     } catch (e) { return null; }
   }
 
-  function applyPlan(d) {
+  /** Übernimmt fremde Plandaten in den eigenen Stand (Favoriten und eigene Fotos bleiben). */
+  function adopt(d) {
     const base = defaults();
-    const mine = { favs: state.prefs.favs };
+    const favs = [...new Set([...(state.prefs.favs || []), ...((d.prefs || {}).favs || [])])];
     state.custom = (Array.isArray(d.custom) ? d.custom : []).map((r) => {
       const own = state.custom.find((x) => x.id === r.id);
       return own && own.img ? Object.assign({}, r, { img: own.img }) : r;
@@ -414,21 +413,200 @@
     C.setCustomRecipes(state.custom);
     const num = (v, lo, hi, def) => (Number.isFinite(v) && v >= lo && v <= hi ? v : def);
     Object.assign(state, {
-      onboarded: true, tab: 'week',
+      onboarded: true,
       persons: num(d.persons, 1, 8, base.persons), budget: num(d.budget, 20, 250, base.budget), perDay: num(d.perDay, 1, 3, base.perDay),
       shopDay: num(d.shopDay, 0, 6, base.shopDay), maxStores: num(d.maxStores, 1, 3, base.maxStores),
-      days: d.days.map((n) => num(n, 0, 3, 1)),
-      prefs: Object.assign(base.prefs, d.prefs || {}, { favs: [...new Set([...(mine.favs || []), ...((d.prefs || {}).favs || [])])] }),
+      prefs: Object.assign(base.prefs, d.prefs || {}, { favs }),
       plan: d.plan.map((day) => day.filter((id) => recipeById[id])),
       list: { adj: Object.assign({}, (d.list || {}).adj), off: Object.assign({}, (d.list || {}).off) },
-      bought: Object.assign({}, d.bought), overrides: Object.assign({}, d.overrides),
+      overrides: Object.assign({}, d.overrides),
     });
     state.days = state.plan.map((day) => day.length);
+    if (d.bought) state.bought = Object.assign({}, d.bought);
+  }
+
+  function applyPlan(d) {
+    adopt(d);
+    state.tab = 'week';
     save();
     if (wiz) closeWizard();
     closeSheet();
     render(true);
     toast('Plan übernommen.');
+  }
+
+  // ---------- Live-Abgleich ----------
+  // Ein gemeinsamer Plan liegt unter einem zufälligen, nicht erratbaren Code in der Online-Datenbank.
+  // Aufbau dort: { main: { s: '<Plan als JSON-Text>', by, t }, bought: { <Produkt>: true } }
+  const SYNC_URL = String(window.LECKER_SYNC_URL || '').replace(/\/+$/, '');
+  const sync = { es: null, timer: null, pullTimer: null, remoteSeen: null, localSent: null, boughtSent: {}, ok: true, busy: null };
+  const clientId = Math.random().toString(36).slice(2, 10);
+  const syncOn = () => !!(SYNC_URL && state.sync && state.sync.code);
+  const syncPath = (sub) => `${SYNC_URL}/h/${state.sync.code}${sub || ''}.json`;
+  const keyOk = (k) => /^[A-Za-z0-9_-]+$/.test(k);
+
+  function mainPayload() {
+    const prefs = Object.assign({}, state.prefs, { favs: [] });
+    return JSON.stringify({
+      v: 1, persons: state.persons, budget: state.budget, perDay: state.perDay, days: state.days, shopDay: state.shopDay, maxStores: state.maxStores,
+      prefs, plan: state.plan, list: state.list, overrides: state.overrides, custom: state.custom.map((r) => Object.assign({}, r, { img: undefined })),
+    });
+  }
+  const boughtKeys = (o) => Object.keys(o || {}).filter((k) => o[k] && keyOk(k)).sort();
+
+  function setSyncOk(ok) {
+    if (sync.ok === ok) return;
+    sync.ok = ok;
+    const el = $('#sync-state');
+    if (el) el.textContent = syncLabel();
+  }
+  const syncLabel = () => (sync.ok ? '● Live verbunden' : '○ Keine Verbindung – Änderungen werden nachgereicht');
+
+  async function pushNow() {
+    clearTimeout(sync.timer); sync.timer = null;
+    if (!syncOn() || !state.plan) return;
+    try {
+      const cur = mainPayload();
+      if (cur !== sync.localSent) {
+        const r = await fetch(syncPath('/main'), { method: 'PUT', body: JSON.stringify({ s: cur, by: clientId, t: Date.now() }) });
+        if (!r.ok) throw new Error('put');
+        sync.localSent = cur; sync.remoteSeen = cur;
+      }
+      const diff = {};
+      for (const k of boughtKeys(state.bought)) if (!sync.boughtSent[k]) diff[k] = true;
+      for (const k of Object.keys(sync.boughtSent)) if (!state.bought[k]) diff[k] = null;
+      if (Object.keys(diff).length) {
+        const r = await fetch(syncPath('/bought'), { method: 'PATCH', body: JSON.stringify(diff) });
+        if (!r.ok) throw new Error('patch');
+        sync.boughtSent = Object.fromEntries(boughtKeys(state.bought).map((k) => [k, true]));
+      }
+      setSyncOk(true);
+    } catch (e) { setSyncOk(false); }
+  }
+
+  function syncChanged() {
+    if (!syncOn() || sync.applying) return;
+    clearTimeout(sync.timer);
+    sync.timer = setTimeout(() => { sync.busy = pushNow(); }, 400);
+  }
+
+  async function pull() {
+    if (!syncOn()) return;
+    try {
+      if (sync.timer) await pushNow();
+      if (sync.busy) await sync.busy;
+      const r = await fetch(syncPath(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('get');
+      const doc = await r.json();
+      setSyncOk(true);
+      if (!doc || !doc.main || typeof doc.main.s !== 'string') { sync.busy = pushNow(); return; }
+      let changed = false;
+      sync.applying = true;
+      if (doc.main.s !== sync.remoteSeen) {
+        const d = readPlanData(doc.main.s);
+        if (d) { adopt(d); changed = true; }
+        sync.remoteSeen = doc.main.s;
+        sync.localSent = mainPayload();
+      }
+      const remote = boughtKeys(doc.bought);
+      if (remote.join() !== boughtKeys(state.bought).join()) {
+        state.bought = Object.fromEntries(remote.map((k) => [k, true]));
+        changed = true;
+      }
+      sync.boughtSent = Object.fromEntries(remote.map((k) => [k, true]));
+      if (changed) { save(); if (!wiz) render(); }
+      sync.applying = false;
+    } catch (e) { sync.applying = false; setSyncOk(false); }
+  }
+  const schedulePull = () => { clearTimeout(sync.pullTimer); sync.pullTimer = setTimeout(pull, 120); };
+
+  function syncConnect() {
+    if (sync.es) { sync.es.close(); sync.es = null; }
+    if (!syncOn()) return;
+    if (window.EventSource) {
+      sync.es = new EventSource(syncPath());
+      sync.es.addEventListener('put', schedulePull);
+      sync.es.addEventListener('patch', schedulePull);
+      sync.es.onerror = () => setSyncOk(false);
+      sync.es.onopen = () => setSyncOk(true);
+    } else schedulePull();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && syncOn()) { if (!sync.es || sync.es.readyState === 2) syncConnect(); schedulePull(); } });
+  window.addEventListener('online', () => { if (syncOn()) { syncConnect(); schedulePull(); } });
+
+  function readPlanData(json) {
+    try {
+      const d = JSON.parse(json);
+      if (d.v !== 1 || !Array.isArray(d.plan) || d.plan.length !== 7) return null;
+      if (!d.plan.every((day) => Array.isArray(day) && day.every((id) => typeof id === 'string'))) return null;
+      return d;
+    } catch (e) { return null; }
+  }
+
+  async function syncStart() {
+    const bytes = crypto.getRandomValues(new Uint8Array(18));
+    state.sync = { code: btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_') };
+    sync.localSent = null; sync.remoteSeen = null; sync.boughtSent = {};
+    await pushNow();
+    if (!sync.ok) { state.sync = null; sync.ok = true; toast('Keine Verbindung – bitte später noch einmal versuchen.'); return; }
+    save(); syncConnect(); render();
+    shareInvite();
+  }
+
+  function shareInvite() {
+    const url = location.origin + location.pathname + '#join=' + state.sync.code;
+    const text = 'Unser gemeinsamer Wochenplan in der LeckerApp. Diese Nachricht kopieren und in der App unter „Einladung einfügen“ einsetzen:';
+    if (navigator.share) navigator.share({ title: 'Gemeinsamer Wochenplan', text, url }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Einladung kopiert – jetzt einfügen und verschicken.'), () => toast('Kopieren hat nicht geklappt.'));
+    else toast('Teilen wird von diesem Browser nicht unterstützt.');
+  }
+
+  const readJoin = (text) => { const m = String(text || '').match(/#join=([A-Za-z0-9_-]{20,})/); return m ? m[1] : null; };
+
+  async function syncJoin(code) {
+    if (!SYNC_URL) { toast('Der Live-Abgleich ist in dieser App noch nicht eingerichtet.'); return; }
+    try {
+      const r = await fetch(`${SYNC_URL}/h/${code}.json`, { cache: 'no-store' });
+      const doc = r.ok ? await r.json() : null;
+      const d = doc && doc.main ? readPlanData(doc.main.s) : null;
+      if (!d) { toast('Diese Einladung gibt es nicht (mehr).'); return; }
+      state.sync = { code };
+      sync.applying = true;
+      adopt(d);
+      state.bought = Object.fromEntries(boughtKeys(doc.bought).map((k) => [k, true]));
+      sync.applying = false;
+      sync.remoteSeen = doc.main.s; sync.localSent = mainPayload(); sync.boughtSent = Object.assign({}, state.bought);
+      state.tab = 'week';
+      save();
+      if (wiz) closeWizard();
+      closeSheet();
+      render(true);
+      syncConnect();
+      toast('Verbunden – ihr plant jetzt gemeinsam.');
+    } catch (e) { toast('Keine Verbindung – bitte später noch einmal versuchen.'); }
+  }
+
+  function syncLeave() {
+    state.sync = null;
+    if (sync.es) { sync.es.close(); sync.es = null; }
+    save(); render();
+    toast('Abgleich beendet. Dein Plan bleibt auf diesem Gerät.');
+  }
+
+  function shareCard() {
+    if (syncOn()) return `<div class="card" style="padding:16px">
+        <p style="margin:0 0 4px;font-weight:800" id="sync-state">${syncLabel()}</p>
+        <p class="small muted" style="margin:0 0 12px">Alle mit dieser Einladung sehen denselben Plan und dieselbe Einkaufsliste. Änderungen und abgehakte Artikel erscheinen bei allen nach wenigen Sekunden.</p>
+        <div style="display:flex;gap:10px"><button class="btn sm grow" data-act="sync-invite">Einladung teilen</button><button class="btn sm ghost grow" data-act="sync-leave">Abgleich beenden</button></div>
+      </div>`;
+    if (SYNC_URL) return `<div class="card" style="padding:16px">
+        <p class="small muted" style="margin:0 0 12px">Plant und kauft zu zweit: Beide sehen denselben Wochenplan und dieselbe Einkaufsliste, Änderungen erscheinen live.</p>
+        <div style="display:flex;gap:10px"><button class="btn sm grow" data-act="sync-start">Gemeinsamen Plan starten</button><button class="btn sm ghost grow" data-act="plan-import">Einladung einfügen</button></div>
+      </div>`;
+    return `<div class="card" style="padding:16px">
+        <p class="small muted" style="margin:0 0 12px">Schick deinen Plan samt Einkaufsliste an jemanden, der die App auch hat. Das ist eine Kopie vom jetzigen Stand: Spätere Änderungen musst du erneut teilen.</p>
+        <div style="display:flex;gap:10px"><button class="btn sm grow" data-act="plan-share">Plan teilen</button><button class="btn sm ghost grow" data-act="plan-import">Plan übernehmen</button></div>
+      </div>`;
   }
 
   function sharePlan() {
@@ -440,12 +618,13 @@
   }
 
   function sheetImport(prefill) {
-    const d = prefill ? readPlanCode(prefill) : null;
+    const join = prefill ? readJoin(prefill) : null;
+    const d = prefill && !join ? readPlanCode(prefill) : null;
     const count = d ? d.plan.flat().length : 0;
     openSheet(`<div class="sheet-head"><h2 class="h2" style="margin:0">Plan übernehmen</h2><button class="close" data-act="close" aria-label="Schließen">×</button></div>
-      ${d ? `<p class="lead">Du hast einen Wochenplan mit ${count} Gerichten für ${d.persons} Personen bekommen.</p>`
+      ${join ? '<p class="lead">Du wurdest zu einem gemeinsamen Wochenplan eingeladen. Danach seht ihr beide denselben Plan.</p>' : d ? `<p class="lead">Du hast einen Wochenplan mit ${count} Gerichten für ${d.persons} Personen bekommen.</p>`
         : '<p class="lead">Füge hier den Link oder Code ein, den du bekommen hast.</p>'}
-      <textarea id="imp-code" rows="4" placeholder="Link oder Code einfügen" aria-label="Link oder Code" style="width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);${d ? 'display:none' : ''}">${d ? esc(prefill) : ''}</textarea>
+      <textarea id="imp-code" rows="4" placeholder="Link oder Code einfügen" aria-label="Link oder Code" style="width:100%;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);${d || join ? 'display:none' : ''}">${d || join ? esc(prefill) : ''}</textarea>
       ${state.plan ? '<p class="small muted" style="margin:10px 0">Dein bisheriger Plan, deine Liste und deine Einstellungen werden ersetzt. Deine Favoriten bleiben.</p>' : ''}
       <button class="btn block" style="margin-top:12px" data-act="import-apply">Plan übernehmen</button>`, 'Plan übernehmen');
   }
@@ -976,7 +1155,12 @@ ${wiz.edit ? '' : '<button class="btn sm ghost" data-import="1" style="margin-bo
       case 'share': shareList(); break;
       case 'plan-share': sharePlan(); break;
       case 'plan-import': sheetImport(); break;
+      case 'sync-start': syncStart(); break;
+      case 'sync-invite': shareInvite(); break;
+      case 'sync-leave': syncLeave(); break;
       case 'import-apply': {
+        const join = readJoin($('#imp-code').value);
+        if (join) { syncJoin(join); break; }
         const data = readPlanCode($('#imp-code').value);
         if (!data) { toast('Das ist kein gültiger Plan-Link. Bitte den ganzen Link einfügen.'); break; }
         applyPlan(data);
@@ -1034,11 +1218,12 @@ ${wiz.edit ? '' : '<button class="btn sm ghost" data-import="1" style="margin-bo
     if (!state.onboarded || !state.plan) openWizard(false);
     else render(true);
     // Geteilter Plan im Link: nachfragen, dann übernehmen.
-    if (location.hash.startsWith('#plan=')) {
+    if (location.hash.startsWith('#plan=') || location.hash.startsWith('#join=')) {
       const link = location.href;
       history.replaceState(null, '', location.pathname);
-      if (readPlanCode(link)) sheetImport(link); else toast('Der Plan-Link ist unvollständig.');
+      if (readJoin(link) || readPlanCode(link)) sheetImport(link); else toast('Der Link ist unvollständig.');
     }
+    if (syncOn()) { sync.localSent = mainPayload(); syncConnect(); }
   }
   // Aktuelle Angebote (falls die Datei bereitsteht) unterbieten die Richtpreise.
   fetch('offers.json', { cache: 'no-cache' })

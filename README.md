@@ -55,3 +55,33 @@ Auf dem iPhone: Adresse in Safari öffnen → Teilen → „Zum Home-Bildschirm�
 Gerichte und Produkte mit Fisch, Meeresfrüchten, Nüssen, Mandeln oder Sesam sind bewusst nicht enthalten.
 
 Allergen-, Nährwert- und Haltbarkeitsangaben sind Näherungen aus den Zutaten. Bei Allergien immer die Zutatenliste auf der Packung prüfen.
+
+## Gemeinsamer Plan mit Live-Abgleich
+
+Mehrere Geräte können denselben Wochenplan und dieselbe Einkaufsliste nutzen. Dafür braucht die App
+eine Online-Datenbank (Firebase Realtime Database, kostenloser Tarif genügt):
+
+1. Auf https://console.firebase.google.com ein Projekt anlegen.
+2. „Build → Realtime Database → Datenbank erstellen“, Standort Europa.
+3. Unter „Regeln“ eintragen und veröffentlichen:
+
+   ```json
+   {
+     "rules": {
+       "h": {
+         "$code": {
+           ".read": "$code.length >= 20",
+           ".write": "$code.length >= 20"
+         }
+       }
+     }
+   }
+   ```
+
+4. Die Adresse der Datenbank in `config.js` bei `LECKER_SYNC_URL` eintragen.
+
+Ein gemeinsamer Plan liegt unter einem zufälligen Code. Wer die Einladung (den Code) hat, kann den Plan
+lesen und ändern; ohne Code lässt sich nichts auflisten. Gespeichert werden Plan, Einkaufsliste,
+Abgehaktes und Einstellungen (Personen, Budget, Allergien, Wünsche). Favoriten, Postleitzahl und Fotos
+eigener Rezepte bleiben auf dem Gerät. Ohne eingetragene Adresse bleibt der Abgleich aus,
+Pläne lassen sich dann als Kopie per Link teilen.
